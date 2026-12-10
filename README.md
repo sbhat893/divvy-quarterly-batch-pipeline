@@ -1,0 +1,7 @@
+# Batch Data Architecture for Quarterly Divvy Bike-Share ML Feature Delivery
+
+This project designs a batch-processing backend for a quarterly machine learning (ML) demand-forecasting application using Q3 2025 Divvy Bike-Share trip data (with 1M+ timestamped records). This project will be built with Docker Compose Infrastructure as Code and Git version control and the architecture will contain 4 microservices.
+
+A custom ingestion service with a cron scheduler will download monthly CSV archives,  store immutable raw files on a named Docker volume, and log the batch metadata. A storage service (Postgres) persists governance audit logs and quarterly ML feature tables along with the volume's raw and Parquet zones. A processing service (Apache Spark) runs monthly pre-processing that includes filtering invalid durations, computing Haversine distance, hashing ride_id via salted SHA-256, and generalizing dockless GPS coordinates and then aggregates quarterly features. A delivery service serves features quarterly via an API-key-protected REST endpoint.
+
+Reliability, scalability, and maintainability will be achieved through healthchecks, idempotent writes, decoupled compute/storage, and pinned Docker tags. Security and governance are ensured using non-root containers, .env secrets, privacy-preserving masking, and checksum lineage. The main trade-offs are batch latency and the lack of a workflow monitoring UI like Apache Airflow.

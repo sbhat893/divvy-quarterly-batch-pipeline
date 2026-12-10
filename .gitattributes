@@ -1,0 +1,2 @@
+# Normalize line endings to LF for Linux and Docker containers
+* text=auto eol=lf
