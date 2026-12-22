@@ -17,6 +17,19 @@ services:
       timeout: 5s
       retries: 10
 
+  ingestion-service:
+    build:
+      context: ./ingestion
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: storage-service
+    volumes:
+      - data-lake-vol:/data
+    depends_on:
+      storage-service:
+        condition: service_healthy
+
 volumes:
   postgres-data-vol:
   data-lake-vol:

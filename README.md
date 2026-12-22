@@ -34,3 +34,31 @@ Reliability, scalability, and maintainability will be achieved through healthche
    docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d governance_audit_log"
    docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\d quarterly_ml_features"
    ```
+
+## Stage 2: Ingestion Service (`ingestion-service`)
+
+1. Build and run `ingestion-service` (ensures `storage-service` is healthy, downloads Q3 2025 Divvy archives, extracts CSVs to `/data/raw/{batch_id}/trips.csv`, and logs SHA-256 checksums and row counts):
+
+   ```bash
+   docker compose up --build ingestion-service
+   ```
+
+2. Verify the 3 extracted raw CSV files inside the `data-lake-vol` volume (`/data/raw`):
+
+   ```bash
+   docker compose run --rm --entrypoint sh ingestion-service -c "ls -lh /data/raw/*/trips.csv"
+   ```
+
+3. Query `governance_audit_log` in `divvy_pipeline`:
+
+   ```bash
+   set -a && . ./.env && set +a
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT batch_id, stage, left(file_sha256, 12) AS sha256_prefix, raw_row_count, status, updated_at FROM governance_audit_log ORDER BY batch_id;"
+   ```
+
+4. Test idempotency by re-running `ingestion-service` and confirming all 3 batches are skipped as unchanged (and `updated_at` in `governance_audit_log` remains unchanged):
+
+   ```bash
+   docker compose up ingestion-service
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT batch_id, status, updated_at FROM governance_audit_log ORDER BY batch_id;"
+   ```
