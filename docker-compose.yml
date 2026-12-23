@@ -30,6 +30,21 @@ services:
       storage-service:
         condition: service_healthy
 
+  processing-service:
+    build:
+      context: ./processing
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: storage-service
+    volumes:
+      - data-lake-vol:/data
+    depends_on:
+      storage-service:
+        condition: service_healthy
+      ingestion-service:
+        condition: service_completed_successfully
+
 volumes:
   postgres-data-vol:
   data-lake-vol:

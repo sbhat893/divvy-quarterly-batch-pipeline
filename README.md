@@ -62,3 +62,49 @@ Reliability, scalability, and maintainability will be achieved through healthche
    docker compose up ingestion-service
    docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT batch_id, status, updated_at FROM governance_audit_log ORDER BY batch_id;"
    ```
+
+## Stage 3: Processing Service (`processing-service`)
+
+1. Ensure `SALT_SECRET` and `TARGET_QUARTER` are set in your local `.env` (see `.env.example`), then build and run `processing-service` (automatically waits for `storage-service` to be healthy and `ingestion-service` to complete successfully):
+
+   ```bash
+   docker compose up --build processing-service
+   ```
+
+2. Inspect the curated Parquet partitions inside `/data/curated`:
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint bash processing-service -c "ls -lh /data/curated /data/curated/year_month=*"
+   ```
+
+3. Verify privacy masking in the curated Parquet output (salted 64-character SHA-256 `ride_id`, `STATION` / `GRID_*` `location_id`, and absence of raw GPS or station name columns):
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint bash processing-service -c 'PYTHONPATH="/opt/spark/python:$(ls /opt/spark/python/lib/py4j-*.zip)" python3 -c "
+   from pyspark.sql import SparkSession
+   spark = SparkSession.builder.master(\"local[*]\").appName(\"verify\").getOrCreate()
+   spark.sparkContext.setLogLevel(\"ERROR\")
+   df = spark.read.parquet(\"/data/curated\")
+   df.printSchema()
+   df.groupBy(\"location_type\").count().show()
+   df.select(\"ride_id\", \"location_id\", \"location_type\", \"duration_min\", \"trip_distance_km\", \"year_month\").show(5, truncate=False)
+   spark.stop()
+   "'
+   ```
+
+4. Query `quarterly_ml_features` and `governance_audit_log` in `divvy_pipeline`:
+
+   ```bash
+   set -a && . ./.env && set +a
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT quarter, location_type, COUNT(*) AS feature_rows, SUM(total_rides) AS total_rides FROM quarterly_ml_features GROUP BY quarter, location_type ORDER BY quarter, location_type;"
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT * FROM quarterly_ml_features ORDER BY total_rides DESC LIMIT 5;"
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT batch_id, stage, left(file_sha256, 12) AS sha256_prefix, raw_row_count, rejected_row_count, output_row_count, status, updated_at FROM governance_audit_log ORDER BY batch_id;"
+   ```
+
+5. Test idempotency by re-running `processing-service` and confirming `quarterly_ml_features` row counts and totals remain identical with no duplicate rows and staging table cleaned up:
+
+   ```bash
+   docker compose up --exit-code-from processing-service processing-service
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT COUNT(*) AS feature_rows, SUM(total_rides) AS total_rides FROM quarterly_ml_features WHERE quarter = '2025-Q3';"
+   docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"
+   ```
