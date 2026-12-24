@@ -45,6 +45,26 @@ services:
       ingestion-service:
         condition: service_completed_successfully
 
+  delivery-service:
+    build:
+      context: ./delivery
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: storage-service
+    ports:
+      - "8000:8000"
+    depends_on:
+      storage-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
 volumes:
   postgres-data-vol:
   data-lake-vol:

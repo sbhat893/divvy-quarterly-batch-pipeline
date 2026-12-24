@@ -108,3 +108,38 @@ Reliability, scalability, and maintainability will be achieved through healthche
    docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT COUNT(*) AS feature_rows, SUM(total_rides) AS total_rides FROM quarterly_ml_features WHERE quarter = '2025-Q3';"
    docker compose exec -T storage-service psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"
    ```
+
+## Stage 4: Delivery Service (`delivery-service`)
+
+1. Ensure `API_SECRET_KEY` is set in your local `.env` (see `.env.example`), then build and start `delivery-service` and wait for it to become healthy:
+
+   ```bash
+   docker compose up -d --build --wait delivery-service
+   docker compose ps delivery-service
+   ```
+
+2. Verify the unauthenticated health endpoint (`GET /health`):
+
+   ```bash
+   curl -i http://localhost:8000/health
+   ```
+
+3. Verify `401 Unauthorized` rejection when `X-API-Key` is missing or invalid:
+
+   ```bash
+   curl -i "http://localhost:8000/api/v1/features/quarterly?limit=5"
+   curl -i -H "X-API-Key: wrong-key" "http://localhost:8000/api/v1/features/quarterly?limit=5"
+   ```
+
+4. Query quarterly ML features in JSON and CSV formats using `X-API-Key` from `.env`:
+
+   ```bash
+   set -a && . ./.env && set +a
+   # JSON (default) with optional location_type filter, limit, and offset
+   curl -sS -H "X-API-Key: $API_SECRET_KEY" \
+     "http://localhost:8000/api/v1/features/quarterly?quarter=2025-Q3&location_type=STATION&limit=5&offset=0"
+
+   # CSV download
+   curl -i -H "X-API-Key: $API_SECRET_KEY" \
+     "http://localhost:8000/api/v1/features/quarterly?quarter=2025-Q3&location_type=DOCKLESS&limit=5&format=csv"
+   ```
