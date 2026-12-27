@@ -142,6 +142,7 @@ def update_audit_failure(batch_id: str, error_message: str) -> None:
 
 # Clean, engineer features, mask PII, and write one monthly Parquet partition
 def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None:
+    month_start = time.monotonic()
     batch_id = f"{yyyymm[:4]}-{yyyymm[4:6]}"
     raw_csv_path = DATA_RAW_DIR / batch_id / "trips.csv"
 
@@ -237,7 +238,11 @@ def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None
             curated_df.unpersist()
 
         update_audit_success(batch_id, raw_count, rejected_count, valid_count)
-        logger.info("Preprocessed batch %s successfully.", batch_id)
+        logger.info(
+            "Preprocessed batch %s successfully in %.2fs.",
+            batch_id,
+            time.monotonic() - month_start,
+        )
     except Exception as exc:
         logger.exception("Preprocessing failed for batch %s", batch_id)
         update_audit_failure(batch_id, str(exc))
@@ -261,10 +266,15 @@ def main() -> None:
     spark.sparkContext.setLogLevel("WARN")
 
     try:
+        run_start = time.monotonic()
         logger.info("Starting monthly preprocessing for months: %s", ", ".join(target_months))
         for yyyymm in target_months:
             preprocess_month(spark, yyyymm, salt_secret)
-        logger.info("Completed monthly preprocessing for %d month(s).", len(target_months))
+        logger.info(
+            "Completed monthly preprocessing for %d month(s) in %.2fs.",
+            len(target_months),
+            time.monotonic() - run_start,
+        )
     except Exception:
         sys.exit(1)
     finally:

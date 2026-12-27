@@ -154,6 +154,7 @@ def main() -> None:
     spark.sparkContext.setLogLevel("WARN")
 
     try:
+        run_start = time.monotonic()
         logger.info(
             "Reading curated Parquet data for quarter %s (months=%s)",
             target_quarter,
@@ -218,15 +219,19 @@ def main() -> None:
         finally:
             agg_df.unpersist()
 
+        swap_start = time.monotonic()
         logger.info("Atomically swapping %s into quarterly_ml_features for %s", STAGING_TABLE, target_quarter)
         swap_staging_into_target(target_quarter)
+        swap_elapsed = time.monotonic() - swap_start
 
         upsert_audit_success(target_quarter, curated_row_count, output_row_count)
         logger.info(
-            "Quarterly aggregation completed for %s (curated_rows=%d, feature_rows=%d).",
+            "Quarterly aggregation completed for %s (curated_rows=%d, feature_rows=%d, swap=%.2fs, total=%.2fs).",
             target_quarter,
             curated_row_count,
             output_row_count,
+            swap_elapsed,
+            time.monotonic() - run_start,
         )
     except Exception as exc:
         logger.exception("Quarterly aggregation failed for %s", target_quarter)

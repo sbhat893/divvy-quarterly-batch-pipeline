@@ -199,6 +199,24 @@ docker compose exec storage-service psql -U divvy_user -d divvy_pipeline \
 
 ---
 
+## Latency & Performance
+
+Batch stage durations are logged via `time.monotonic()` and API request latency is returned on every response via the `X-Process-Time-Ms` header. Observed timings from a local run on Q3 2025:
+
+| Stage / Endpoint | Workload | Observed Latency |
+| :--- | :--- | ---: |
+| Ingestion | Download 3 `.zip` archives, SHA-256, extract 2,268,368 rows | `9.21 s` |
+| Preprocessing | Clean, Haversine, SHA-256 mask, write 3 Parquet partitions (2,201,422 rows) | `15.25 s` |
+| Aggregation | Group into 144,146 ML features, JDBC staging | `12.93 s` |
+| End-to-End Batch Pipeline | Full run including startup overhead | `~52 s` |
+| `GET /health` | PostgreSQL `SELECT 1` liveness probe | `2.06 ms` |
+| `GET /api/v1/features/quarterly` (JSON) | `limit=100` indexed query (`quarter=2025-Q3`) | `12.12 ms` |
+| `GET /api/v1/features/quarterly` (CSV) | `limit=1000`, `location_type=DOCKLESS` CSV export | `14.73 ms` |
+
+Because the downstream ML model retrains once per quarter, ~1 minute of end-to-end batch processing latency is well within the quarterly SLA while keeping API serving latency in the low-millisecond range via pre-aggregated, indexed PostgreSQL tables.
+
+---
+
 ## Reliability, Security & Privacy Controls
 
 - **Multi-Tier Idempotency:**

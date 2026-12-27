@@ -151,6 +151,7 @@ def record_failure(batch_id: str, source_url: str, error_message: str) -> None:
 
 # Download, extract, verify idempotency, and log metadata for one month
 def ingest_month(yyyymm: str) -> None:
+    month_start = time.monotonic()
     batch_id = f"{yyyymm[:4]}-{yyyymm[4:6]}"
     source_url = f"{DIVVY_BASE_URL}/{yyyymm}-divvy-tripdata.zip"
     batch_dir = DATA_RAW_DIR / batch_id
@@ -184,10 +185,11 @@ def ingest_month(yyyymm: str) -> None:
                 ):
                     tmp_csv_path.unlink(missing_ok=True)
                     logger.info(
-                        "Batch %s is unchanged (sha256=%s, status=%s); skipping overwrite.",
+                        "Batch %s is unchanged (sha256=%s, status=%s, duration=%.2fs); skipping overwrite.",
                         batch_id,
                         file_sha256,
                         existing[1],
+                        time.monotonic() - month_start,
                     )
                     return
 
@@ -220,10 +222,11 @@ def ingest_month(yyyymm: str) -> None:
                 )
 
         logger.info(
-            "Ingested batch %s successfully (rows=%d, sha256=%s).",
+            "Ingested batch %s successfully (rows=%d, sha256=%s, duration=%.2fs).",
             batch_id,
             raw_row_count,
             file_sha256,
+            time.monotonic() - month_start,
         )
     except Exception as exc:
         logger.exception("Ingestion failed for batch %s", batch_id)
@@ -238,11 +241,16 @@ def ingest_month(yyyymm: str) -> None:
 
 # Run ingestion sequentially across all configured months
 def run_ingestion_loop() -> None:
+    run_start = time.monotonic()
     target_months = parse_target_months(os.getenv("TARGET_MONTHS", "202507,202508,202509"))
     logger.info("Starting ingestion run for months: %s", ", ".join(target_months))
     for yyyymm in target_months:
         ingest_month(yyyymm)
-    logger.info("Completed ingestion run for %d month(s).", len(target_months))
+    logger.info(
+        "Completed ingestion run for %d month(s) in %.2fs.",
+        len(target_months),
+        time.monotonic() - run_start,
+    )
 
 
 # Entrypoint supporting one-shot startup runs and optional monthly cron scheduling
