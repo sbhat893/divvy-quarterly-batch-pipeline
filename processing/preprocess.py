@@ -29,6 +29,7 @@ from pyspark.sql.functions import (
 )
 from pyspark.sql.types import DoubleType, StringType, StructField, StructType, TimestampType
 
+# Configure UTC timestamped logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
@@ -41,6 +42,7 @@ DATA_RAW_DIR = Path("/data/raw")
 DATA_CURATED_DIR = "/data/curated"
 EARTH_RADIUS_KM = 6371.0
 
+# Explicit schema prevents type drift on alphanumeric station IDs and timestamps
 RAW_TRIPS_SCHEMA = StructType(
     [
         StructField("ride_id", StringType(), True),
@@ -60,6 +62,7 @@ RAW_TRIPS_SCHEMA = StructType(
 )
 
 
+# Parse and validate comma-separated YYYYMM target months
 def parse_target_months(raw: str) -> list[str]:
     months = [m.strip() for m in raw.split(",") if m.strip()]
     if not months:
@@ -70,6 +73,7 @@ def parse_target_months(raw: str) -> list[str]:
     return months
 
 
+# Open a PostgreSQL connection using environment variables
 def get_db_connection():
     return psycopg2.connect(
         host=os.getenv("POSTGRES_HOST", "storage-service"),
@@ -80,6 +84,7 @@ def get_db_connection():
     )
 
 
+# Record preprocessing counts while preserving ingestion lineage columns
 def update_audit_success(batch_id: str, raw_count: int, rejected_count: int, valid_count: int) -> None:
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -108,6 +113,7 @@ def update_audit_success(batch_id: str, raw_count: int, rejected_count: int, val
             )
 
 
+# Record a failed preprocessing attempt in governance_audit_log
 def update_audit_failure(batch_id: str, error_message: str) -> None:
     try:
         with get_db_connection() as conn:
@@ -134,6 +140,7 @@ def update_audit_failure(batch_id: str, error_message: str) -> None:
         logger.exception("Failed to record FAILED status in governance_audit_log for batch %s", batch_id)
 
 
+# Clean, engineer features, mask PII, and write one monthly Parquet partition
 def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None:
     batch_id = f"{yyyymm[:4]}-{yyyymm[4:6]}"
     raw_csv_path = DATA_RAW_DIR / batch_id / "trips.csv"
@@ -155,6 +162,7 @@ def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None
         has_station = col("start_station_id").isNotNull() & (trim(col("start_station_id")) != "")
         has_start_coords = col("start_lat").isNotNull() & col("start_lng").isNotNull()
 
+        # Filter out null timestamps, invalid durations (outside 1m..24h), and unlocatable trips
         filtered_df = (
             raw_df.filter(col("started_at").isNotNull() & col("ended_at").isNotNull())
             .withColumn("duration_sec", unix_timestamp(col("ended_at")) - unix_timestamp(col("started_at")))
@@ -181,6 +189,7 @@ def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None
             lit(EARTH_RADIUS_KM) * haversine_c,
         ).otherwise(lit(None).cast(DoubleType()))
 
+        # Generalize dockless start coordinates to a ~1 km grid cell (2 decimal places)
         dockless_grid_id = concat(
             lit("GRID_"),
             format_number(spark_round(col("start_lat"), 2), 2),
@@ -188,6 +197,7 @@ def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None
             format_number(spark_round(col("start_lng"), 2), 2),
         )
 
+        # Derive features, hash ride_id with salt, and drop exact GPS/station name columns
         curated_df = (
             filtered_df.withColumn("duration_min", col("duration_sec") / lit(60.0))
             .withColumn("trip_distance_km", trip_distance_km)
@@ -234,6 +244,7 @@ def preprocess_month(spark: SparkSession, yyyymm: str, salt_secret: str) -> None
         raise
 
 
+# Initialize Spark with dynamic partition overwrite and preprocess all target months
 def main() -> None:
     salt_secret = os.getenv("SALT_SECRET", "").strip()
     if not salt_secret:

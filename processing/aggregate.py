@@ -8,6 +8,7 @@ from pyspark import StorageLevel
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import avg, coalesce, col, count, lit, round as spark_round, when
 
+# Configure UTC timestamped logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
@@ -20,6 +21,7 @@ DATA_CURATED_DIR = "/data/curated"
 STAGING_TABLE = "quarterly_ml_features_staging"
 
 
+# Parse and validate comma-separated YYYYMM target months
 def parse_target_months(raw: str) -> list[str]:
     months = [m.strip() for m in raw.split(",") if m.strip()]
     if not months:
@@ -30,6 +32,7 @@ def parse_target_months(raw: str) -> list[str]:
     return months
 
 
+# Open a PostgreSQL connection using environment variables
 def get_db_connection():
     return psycopg2.connect(
         host=os.getenv("POSTGRES_HOST", "storage-service"),
@@ -40,6 +43,7 @@ def get_db_connection():
     )
 
 
+# Upsert quarterly aggregation metrics into governance_audit_log
 def upsert_audit_success(quarter: str, curated_row_count: int, output_row_count: int) -> None:
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -69,6 +73,7 @@ def upsert_audit_success(quarter: str, curated_row_count: int, output_row_count:
             )
 
 
+# Record a failed quarterly aggregation attempt in governance_audit_log
 def upsert_audit_failure(quarter: str, error_message: str) -> None:
     try:
         with get_db_connection() as conn:
@@ -95,6 +100,7 @@ def upsert_audit_failure(quarter: str, error_message: str) -> None:
         logger.exception("Failed to record FAILED status in governance_audit_log for quarter %s", quarter)
 
 
+# Atomically replace target quarter rows from staging while keeping constraints/indexes intact
 def swap_staging_into_target(target_quarter: str) -> None:
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -133,6 +139,7 @@ def swap_staging_into_target(target_quarter: str) -> None:
             cur.execute(f"DROP TABLE IF EXISTS {STAGING_TABLE};")
 
 
+# Aggregate curated monthly Parquet partitions into quarterly PostgreSQL ML features
 def main() -> None:
     pg_host = os.getenv("POSTGRES_HOST", "storage-service")
     pg_port = os.getenv("POSTGRES_PORT", "5432")
@@ -159,6 +166,7 @@ def main() -> None:
         if curated_row_count == 0:
             raise ValueError(f"No curated rows found for target months: {target_year_months}")
 
+        # Group curated trips by location and time bucket to compute ML demand features
         agg_df = (
             curated_df.groupBy("location_id", "location_type", "day_of_week", "hour_of_day")
             .agg(
@@ -195,6 +203,7 @@ def main() -> None:
                 output_row_count,
                 STAGING_TABLE,
             )
+            # Write aggregated rows to a staging table via Spark JDBC
             jdbc_url = f"jdbc:postgresql://{pg_host}:{pg_port}/{pg_db}"
             (
                 agg_df.write.format("jdbc")

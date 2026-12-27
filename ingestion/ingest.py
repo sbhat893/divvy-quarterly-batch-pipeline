@@ -13,6 +13,7 @@ import requests
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
+# Configure UTC timestamped logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
@@ -27,10 +28,12 @@ DIVVY_BASE_URL = "https://divvy-tripdata.s3.amazonaws.com"
 UNCHANGED_STATUSES = {"INGESTED", "PREPROCESSED", "PROCESSED"}
 
 
+# Convert string env flags into booleans
 def parse_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "y", "on"}
 
 
+# Parse and validate comma-separated YYYYMM target months
 def parse_target_months(raw: str) -> list[str]:
     months = [m.strip() for m in raw.split(",") if m.strip()]
     if not months:
@@ -41,6 +44,7 @@ def parse_target_months(raw: str) -> list[str]:
     return months
 
 
+# Open a PostgreSQL connection using environment variables
 def get_db_connection():
     return psycopg2.connect(
         host=os.getenv("POSTGRES_HOST", "storage-service"),
@@ -51,6 +55,7 @@ def get_db_connection():
     )
 
 
+# Locate the single data CSV inside the zip, skipping macOS metadata files
 def select_csv_member(zf: zipfile.ZipFile) -> zipfile.ZipInfo:
     candidates: list[zipfile.ZipInfo] = []
     for info in zf.infolist():
@@ -73,6 +78,7 @@ def select_csv_member(zf: zipfile.ZipFile) -> zipfile.ZipInfo:
     return candidates[0]
 
 
+# Stream-download the remote zip archive in 1 MiB chunks
 def download_zip(source_url: str, dest_path: Path) -> None:
     logger.info("Downloading archive from %s", source_url)
     with requests.get(source_url, stream=True, timeout=120) as response:
@@ -83,6 +89,7 @@ def download_zip(source_url: str, dest_path: Path) -> None:
                     out_file.write(chunk)
 
 
+# Stream-extract CSV while computing SHA-256 checksum and counting data rows
 def extract_csv_with_checksum_and_count(zip_path: Path, tmp_csv_path: Path) -> tuple[str, int]:
     hasher = hashlib.sha256()
     newline_count = 0
@@ -108,10 +115,12 @@ def extract_csv_with_checksum_and_count(zip_path: Path, tmp_csv_path: Path) -> t
     else:
         total_lines = newline_count + (0 if last_byte == 10 else 1)
 
+    # Exclude the header line to get the raw data row count
     raw_row_count = max(0, total_lines - 1)
     return hasher.hexdigest(), raw_row_count
 
 
+# Record a failed ingestion attempt in governance_audit_log
 def record_failure(batch_id: str, source_url: str, error_message: str) -> None:
     try:
         with get_db_connection() as conn:
@@ -140,6 +149,7 @@ def record_failure(batch_id: str, source_url: str, error_message: str) -> None:
         logger.exception("Failed to record FAILED status in governance_audit_log for batch %s", batch_id)
 
 
+# Download, extract, verify idempotency, and log metadata for one month
 def ingest_month(yyyymm: str) -> None:
     batch_id = f"{yyyymm[:4]}-{yyyymm[4:6]}"
     source_url = f"{DIVVY_BASE_URL}/{yyyymm}-divvy-tripdata.zip"
@@ -165,6 +175,7 @@ def ingest_month(yyyymm: str) -> None:
                 )
                 existing = cur.fetchone()
 
+                # Skip overwriting when checksum, audit status, and local CSV already match
                 if (
                     existing is not None
                     and existing[0] == file_sha256
@@ -180,6 +191,7 @@ def ingest_month(yyyymm: str) -> None:
                     )
                     return
 
+                # Atomically swap temp CSV into its final path before updating the audit log
                 os.replace(tmp_csv_path, final_csv_path)
 
                 cur.execute(
@@ -219,10 +231,12 @@ def ingest_month(yyyymm: str) -> None:
         record_failure(batch_id, source_url, str(exc))
         raise
     finally:
+        # Always remove the temporary zip archive
         if zip_tmp_path is not None:
             zip_tmp_path.unlink(missing_ok=True)
 
 
+# Run ingestion sequentially across all configured months
 def run_ingestion_loop() -> None:
     target_months = parse_target_months(os.getenv("TARGET_MONTHS", "202507,202508,202509"))
     logger.info("Starting ingestion run for months: %s", ", ".join(target_months))
@@ -231,6 +245,7 @@ def run_ingestion_loop() -> None:
     logger.info("Completed ingestion run for %d month(s).", len(target_months))
 
 
+# Entrypoint supporting one-shot startup runs and optional monthly cron scheduling
 def main() -> None:
     run_on_startup = parse_bool(os.getenv("RUN_ON_STARTUP", "true"))
     schedule_enabled = parse_bool(os.getenv("SCHEDULE_ENABLED", "false"))

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 import psycopg2
 from psycopg2.pool import ThreadedConnectionPool
 
+# Configure UTC timestamped logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s - %(message)s",
@@ -21,6 +22,7 @@ logging.basicConfig(
 logging.Formatter.converter = time.gmtime
 logger = logging.getLogger("delivery-service")
 
+# Load database, auth, and default query settings from environment variables
 POSTGRES_HOST = os.getenv("POSTGRES_HOST", "storage-service")
 POSTGRES_PORT = int(os.getenv("POSTGRES_PORT", "5432"))
 POSTGRES_USER = os.environ["POSTGRES_USER"]
@@ -43,6 +45,7 @@ FEATURE_COLUMNS = [
 ]
 
 
+# Manage PostgreSQL connection pool startup and shutdown via FastAPI lifespan
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not API_SECRET_KEY:
@@ -78,6 +81,7 @@ app = FastAPI(
 )
 
 
+# Enforce constant-time X-API-Key validation on protected endpoints
 def verify_api_key(
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ) -> None:
@@ -85,6 +89,7 @@ def verify_api_key(
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
+# Roll back and return a checked-out connection to the pool (closing it if broken)
 def _release_connection(pool: ThreadedConnectionPool, conn, broken: bool = False) -> None:
     if conn is None:
         return
@@ -96,6 +101,7 @@ def _release_connection(pool: ThreadedConnectionPool, conn, broken: bool = False
     pool.putconn(conn, close=broken or bool(conn.closed))
 
 
+# Unauthenticated liveness and PostgreSQL connectivity check
 @app.get("/health")
 def health(request: Request):
     pool: ThreadedConnectionPool = request.app.state.db_pool
@@ -118,6 +124,7 @@ def health(request: Request):
         _release_connection(pool, conn, broken=broken)
 
 
+# Serve paginated quarterly ML features as JSON or downloadable CSV
 @app.get("/api/v1/features/quarterly", dependencies=[Depends(verify_api_key)])
 def get_quarterly_features(
     request: Request,
@@ -131,6 +138,7 @@ def get_quarterly_features(
     conn = None
     broken = False
 
+    # Build parameterized query with optional location_type filter and deterministic ordering
     sql_parts = [
         "SELECT quarter, location_id, location_type, day_of_week, hour_of_day,",
         "       total_rides, avg_duration_min, avg_distance_km, electric_bike_ratio, member_ratio",
@@ -164,6 +172,7 @@ def get_quarterly_features(
     finally:
         _release_connection(pool, conn, broken=broken)
 
+    # Serialize matching rows as an attachment CSV when requested
     if format == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer)
